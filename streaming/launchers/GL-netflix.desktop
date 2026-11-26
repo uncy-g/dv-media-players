@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Netflix
+Comment=Watch Netflix
+Exec=dv-netflix
+Icon=/opt/dv/share/icons/GL-netflix.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
