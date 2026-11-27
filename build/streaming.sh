@@ -22,12 +22,19 @@
 #
 # Installed structure:
 #
-#   /opt/dv/bin/dv-streaming
+#   /opt/dv/bin/
+#       dv-streaming
+#       dv-netflix
+#       dv-prime-video
+#
 #   /opt/dv/etc/dv-media-player/streaming/
 #   /opt/dv/share/icons/
-#   /usr/local/bin/dv-streaming
-#   /usr/share/applications/
 #
+#   /usr/local/bin/
+#       dv-netflix -> /opt/dv/bin/dv-netflix
+#       dv-prime-video -> /opt/dv/bin/dv-prime-video
+#
+# ----------------------------------------------------------------------
 
 set -Eeuo pipefail
 
@@ -54,7 +61,6 @@ APPLICATION_DIR="/usr/share/applications"
 USER_NAME="leonardo"
 
 RUNTIME="${BIN_DIR}/dv-streaming"
-RUNTIME_LINK="${SYSTEM_BIN_DIR}/dv-streaming"
 
 # ----------------------------------------------------------------------
 # Output and error handling
@@ -102,7 +108,7 @@ DESKTOP_DIR="${USER_HOME}/Desktop"
 [[ -n "${USER_HOME}" ]] || die "Cannot determine home directory."
 
 # ----------------------------------------------------------------------
-# Discover application configurations
+# Discover and validate application configurations
 # ----------------------------------------------------------------------
 
 echo "Checking application assets..."
@@ -116,13 +122,13 @@ CONFIG_FILES=("${SOURCE_CONFIG_DIR}"/*.conf)
     die "No application configuration files found."
 
 declare -a APP_IDS=()
+declare -A APP_COMMANDS=()
 
 for config_file in "${CONFIG_FILES[@]}"; do
 
     filename="$(basename "${config_file}")"
     app_id="${filename%.conf}"
 
-    # Application IDs must use the agreed naming convention.
     [[ "${app_id}" =~ ^(GL|AU|US|UK|NZ)-[a-z0-9-]+$ ]] ||
         die "Invalid application ID: ${app_id}"
 
@@ -135,8 +141,7 @@ for config_file in "${CONFIG_FILES[@]}"; do
     [[ -s "${launcher_file}" ]] ||
         die "Missing desktop launcher: ${launcher_file}"
 
-    # Load the application configuration.
-    # These files are trusted scripts maintained in our repository.
+    # Application configurations are trusted repository files.
     unset APP_ID APP_NAME APP_URL APP_BROWSER
     # shellcheck source=/dev/null
     source "${config_file}"
@@ -156,6 +161,13 @@ for config_file in "${CONFIG_FILES[@]}"; do
        "${APP_BROWSER}" == "firefox" ]] ||
         die "Unsupported browser in ${config_file}"
 
+    # Generate the user-facing command.
+    command_name="dv-${app_id#*-}"
+
+    [[ -z "${APP_COMMANDS[${command_name}]+x}" ]] ||
+        die "Duplicate command name: ${command_name}"
+
+    APP_COMMANDS["${command_name}"]="${app_id}"
     APP_IDS+=("${app_id}")
 
     echo "  Found: ${APP_NAME} (${app_id})"
@@ -205,16 +217,13 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 #
 # dv-streaming
 #
-# Generic kiosk launcher for streaming applications.
+# Internal generic kiosk launcher for streaming applications.
 #
-# Usage:
-#   dv-streaming APP_ID [OPTIONS]
+# Invoked through application-specific wrappers:
+#   dv-netflix
+#   dv-prime-video
 #
-# Options:
-#   --screen OUTPUT
-#   --browser chrome|firefox
-#   --exec COMMAND
-#
+# ----------------------------------------------------------------------
 
 set -Eeuo pipefail
 
@@ -222,6 +231,8 @@ CONFIG_DIR="/opt/dv/etc/dv-media-player/streaming"
 
 usage() {
     cat <<'EOF'
+Internal streaming runtime.
+
 Usage:
   dv-streaming APP_ID [OPTIONS]
 
@@ -229,13 +240,7 @@ Options:
   --screen OUTPUT       XRandR output name, e.g. VGA-1
   --browser BROWSER     chrome or firefox
   --exec COMMAND        Execute command after browser exits
-  -h, --help            Display this help
-
-Examples:
-  dv-streaming GL-netflix
-  dv-streaming GL-netflix --screen VGA-1
-  dv-streaming GL-netflix --browser firefox --screen LVDS-1
-  dv-streaming GL-netflix --exec kodi
+  -h, --help            Display help
 EOF
 }
 
@@ -259,7 +264,6 @@ CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
     exit 1
 }
 
-# Application configuration is trusted repository content.
 unset APP_ID APP_NAME APP_URL APP_BROWSER
 # shellcheck source=/dev/null
 source "${CONFIG_FILE}"
@@ -310,6 +314,10 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# ----------------------------------------------------------------------
+# Resolve browser
+# ----------------------------------------------------------------------
+
 case "${BROWSER}" in
     chrome)
         BROWSER_BIN="$(
@@ -342,7 +350,7 @@ esac
 }
 
 # ----------------------------------------------------------------------
-# Resolve selected monitor geometry
+# Resolve monitor geometry
 # ----------------------------------------------------------------------
 
 WINDOW_POSITION=()
@@ -389,7 +397,7 @@ if [[ -n "${SCREEN}" ]]; then
 fi
 
 # ----------------------------------------------------------------------
-# Application browser profile
+# Browser profile
 # ----------------------------------------------------------------------
 
 PROFILE_DIR="${HOME}/.config/dv-streaming/${APP_ID}"
@@ -408,7 +416,6 @@ echo
 # ----------------------------------------------------------------------
 
 case "${BROWSER}" in
-
     chrome)
 
         "${BROWSER_BIN}" \
@@ -433,7 +440,6 @@ case "${BROWSER}" in
 
         BROWSER_PID=$!
         ;;
-
 esac
 
 wait "${BROWSER_PID}" || true
@@ -450,7 +456,8 @@ RUNTIME_EOF
 
 chmod 755 "${RUNTIME}"
 
-ln -sfn "${RUNTIME}" "${RUNTIME_LINK}"
+# Remove old public generic command link.
+rm -f "${SYSTEM_BIN_DIR}/dv-streaming"
 
 # ----------------------------------------------------------------------
 # Deploy application configurations
@@ -460,7 +467,11 @@ echo
 echo "Installing application configurations..."
 
 for config_file in "${CONFIG_FILES[@]}"; do
-    install -m 644 "${config_file}" "${CONFIG_DIR}/"
+
+    install -m 644 \
+        "${config_file}" \
+        "${CONFIG_DIR}/"
+
     echo "  $(basename "${config_file}")"
 done
 
@@ -473,42 +484,66 @@ echo "Installing application icons..."
 
 for app_id in "${APP_IDS[@]}"; do
 
-    icon_file="${SOURCE_ICON_DIR}/${app_id}.ico"
-
     install -m 644 \
-        "${icon_file}" \
+        "${SOURCE_ICON_DIR}/${app_id}.ico" \
         "${ICON_DIR}/${app_id}.ico"
 
     echo "  ${app_id}.ico"
 done
 
 # ----------------------------------------------------------------------
-# Deploy desktop launchers
+# Deploy application launchers and wrappers
 # ----------------------------------------------------------------------
 
 echo
-echo "Installing desktop applications..."
+echo "Installing application commands and desktop launchers..."
 
 for app_id in "${APP_IDS[@]}"; do
 
-    launcher_file="${SOURCE_LAUNCHER_DIR}/${app_id}.desktop"
+    command_name="dv-${app_id#*-}"
 
-    desktop_validate_output="$(
-        desktop-file-validate "${launcher_file}" 2>&1
-    )" || die "Invalid desktop launcher ${app_id}: ${desktop_validate_output}"
+    launcher_source="${SOURCE_LAUNCHER_DIR}/${app_id}.desktop"
+    system_launcher="${APPLICATION_DIR}/${app_id}.desktop"
+    user_launcher="${DESKTOP_DIR}/${app_id}.desktop"
 
+    # Create the application-specific runtime wrapper.
+    cat > "${BIN_DIR}/${command_name}" <<EOF
+#!/usr/bin/env bash
+exec /opt/dv/bin/dv-streaming ${app_id} "\$@"
+EOF
+
+    chmod 755 "${BIN_DIR}/${command_name}"
+
+    # Expose the application command.
+    ln -sfn \
+        "${BIN_DIR}/${command_name}" \
+        "${SYSTEM_BIN_DIR}/${command_name}"
+
+    # Prepare the desktop launcher with the correct command.
+    TEMP_LAUNCHER="$(mktemp)"
+
+    sed "s|^Exec=.*|Exec=${command_name}|" \
+        "${launcher_source}" > "${TEMP_LAUNCHER}"
+
+    desktop-file-validate "${TEMP_LAUNCHER}" ||
+        die "Invalid desktop launcher: ${app_id}"
+
+    # Install system-wide launcher.
     install -m 644 \
-        "${launcher_file}" \
-        "${APPLICATION_DIR}/${app_id}.desktop"
+        "${TEMP_LAUNCHER}" \
+        "${system_launcher}"
 
+    # Install desktop shortcut.
     install -m 755 \
-        "${launcher_file}" \
-        "${DESKTOP_DIR}/${app_id}.desktop"
+        "${TEMP_LAUNCHER}" \
+        "${user_launcher}"
 
-    chown "${USER_NAME}:${USER_NAME}" \
-        "${DESKTOP_DIR}/${app_id}.desktop"
+    rm -f "${TEMP_LAUNCHER}"
 
-    echo "  ${app_id}"
+    chown "${USER_NAME}:${USER_NAME}" "${user_launcher}"
+
+    echo "  Command:  ${command_name}"
+    echo "  Launcher: ${app_id}"
 done
 
 # ----------------------------------------------------------------------
@@ -529,23 +564,24 @@ echo "======================================"
 echo " Streaming installation complete"
 echo "======================================"
 echo
-echo "Runtime:       ${RUNTIME}"
-echo "Command:       ${RUNTIME_LINK}"
+echo "Internal runtime:"
+echo "  ${RUNTIME}"
+echo
+echo "Application commands:"
+
+for command_name in "${!APP_COMMANDS[@]}"; do
+    echo "  ${command_name}"
+done
+
+echo
 echo "Configuration: ${CONFIG_DIR}"
 echo "Icons:         ${ICON_DIR}"
 echo "Applications:  ${APPLICATION_DIR}"
 echo "Shortcuts:     ${DESKTOP_DIR}"
 echo
-echo "Installed applications:"
-
-for app_id in "${APP_IDS[@]}"; do
-    echo "  ${app_id}"
-done
-
-echo
 echo "Examples:"
-echo "  dv-streaming GL-netflix"
-echo "  dv-streaming GL-netflix --screen VGA-1"
-echo "  dv-streaming GL-netflix --browser firefox --screen LVDS-1"
-echo "  dv-streaming GL-netflix --exec kodi"
+echo "  dv-netflix --screen VGA-1"
+echo "  dv-prime-video --screen VGA-1"
+echo "  dv-netflix --browser firefox --screen LVDS-1"
+echo "  dv-netflix --exec kodi"
 echo
