@@ -1,88 +1,169 @@
 
-#!/bin/bash
+#!/usr/bin/env bash
 #
-# i-fi.tv - Streaming Application Support
-# Debian 13 Trixie
+# streaming.sh
 #
-# Netflix kiosk launcher installation.
+# i-fi.tv - Streaming Applications
 #
-# Core repository:
-#   build/06-streaming.sh
+# Installs a generic streaming runtime and deploys configured applications.
 #
-# Application repository:
-#   streaming/icons/GL-netflix.ico
-#   streaming/launchers/GL-netflix.desktop
+# Repository structure:
 #
-# Installed:
-#   /opt/dv/bin/dv-netflix
-#   /usr/local/bin/dv-netflix -> /opt/dv/bin/dv-netflix
-#   /opt/dv/share/icons/GL-netflix.ico
-#   /usr/share/applications/GL-netflix.desktop
+#   streaming/
+#     configs/
+#       GL-netflix.conf
+#       GL-prime-video.conf
+#     icons/
+#       GL-netflix.ico
+#       GL-prime-video.ico
+#     launchers/
+#       GL-netflix.desktop
+#       GL-prime-video.desktop
+#
+# Installed structure:
+#
+#   /opt/dv/bin/dv-streaming
+#   /opt/dv/etc/dv-media-player/streaming/
+#   /opt/dv/share/icons/
+#   /usr/local/bin/dv-streaming
+#   /usr/share/applications/
 #
 
-set -e
+set -Eeuo pipefail
 
-echo "======================================"
-echo " i-fi.tv - Streaming Applications"
-echo "======================================"
-
-# --------------------------------------------------
+# ----------------------------------------------------------------------
 # Configuration
-# --------------------------------------------------
+# ----------------------------------------------------------------------
 
-BASE="/opt/dv"
-BIN="$BASE/bin"
-SHARE="$BASE/share"
-CONFIG="$BASE/etc/dv-media-player"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
-PLAYER_REPO="$BASE/bootstrap/dv-media-players"
-STREAMING="$PLAYER_REPO/streaming"
+SOURCE_DIR="${REPO_ROOT}/streaming"
+SOURCE_CONFIG_DIR="${SOURCE_DIR}/configs"
+SOURCE_ICON_DIR="${SOURCE_DIR}/icons"
+SOURCE_LAUNCHER_DIR="${SOURCE_DIR}/launchers"
 
-ICON_SOURCE="$STREAMING/icons/GL-netflix.ico"
-DESKTOP_SOURCE="$STREAMING/launchers/GL-netflix.desktop"
+DV_ROOT="/opt/dv"
+BIN_DIR="${DV_ROOT}/bin"
+CONFIG_DIR="${DV_ROOT}/etc/dv-media-player/streaming"
+ICON_DIR="${DV_ROOT}/share/icons"
 
-ICON_DEST="$SHARE/icons/GL-netflix.ico"
-DESKTOP_DEST="/usr/share/applications/GL-netflix.desktop"
+SYSTEM_BIN_DIR="/usr/local/bin"
+APPLICATION_DIR="/usr/share/applications"
 
-TARGET_USER="${SUDO_USER:-leonardo}"
+USER_NAME="leonardo"
 
-if [[ "$EUID" -ne 0 ]]; then
-    echo "ERROR: Run this script using sudo."
+RUNTIME="${BIN_DIR}/dv-streaming"
+RUNTIME_LINK="${SYSTEM_BIN_DIR}/dv-streaming"
+
+# ----------------------------------------------------------------------
+# Output and error handling
+# ----------------------------------------------------------------------
+
+heading() {
+    echo
+    echo "======================================"
+    echo " i-fi.tv - Streaming Applications"
+    echo "======================================"
+    echo
+}
+
+die() {
+    echo "ERROR: $*" >&2
     exit 1
+}
+
+trap 'echo "ERROR: Installation failed at line ${LINENO}." >&2' ERR
+
+heading
+
+# ----------------------------------------------------------------------
+# Check execution environment
+# ----------------------------------------------------------------------
+
+if [[ "${EUID}" -ne 0 ]]; then
+    die "Run this script using sudo."
 fi
 
-if ! id "$TARGET_USER" >/dev/null 2>&1; then
-    echo "ERROR: User $TARGET_USER does not exist."
-    exit 1
-fi
-
-TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
-TARGET_GROUP=$(id -gn "$TARGET_USER")
-TARGET_UID=$(id -u "$TARGET_USER")
-
-if [[ -z "$TARGET_HOME" ]]; then
-    echo "ERROR: Cannot determine user home."
-    exit 1
-fi
-
-# --------------------------------------------------
-# Verify application assets
-# --------------------------------------------------
-
-echo
-echo "Checking application assets..."
-
-for FILE in "$ICON_SOURCE" "$DESKTOP_SOURCE"; do
-    if [[ ! -f "$FILE" ]]; then
-        echo "ERROR: Required asset missing:"
-        echo "$FILE"
-        exit 1
-    fi
+for dir in \
+    "${SOURCE_CONFIG_DIR}" \
+    "${SOURCE_ICON_DIR}" \
+    "${SOURCE_LAUNCHER_DIR}"
+do
+    [[ -d "${dir}" ]] || die "Missing source directory: ${dir}"
 done
 
-# --------------------------------------------------
-# Dependencies
-# --------------------------------------------------
+id "${USER_NAME}" >/dev/null 2>&1 ||
+    die "User '${USER_NAME}' does not exist."
+
+USER_HOME="$(getent passwd "${USER_NAME}" | cut -d: -f6)"
+DESKTOP_DIR="${USER_HOME}/Desktop"
+
+[[ -n "${USER_HOME}" ]] || die "Cannot determine home directory."
+
+# ----------------------------------------------------------------------
+# Discover application configurations
+# ----------------------------------------------------------------------
+
+echo "Checking application assets..."
+echo
+
+shopt -s nullglob
+
+CONFIG_FILES=("${SOURCE_CONFIG_DIR}"/*.conf)
+
+(( ${#CONFIG_FILES[@]} > 0 )) ||
+    die "No application configuration files found."
+
+declare -a APP_IDS=()
+
+for config_file in "${CONFIG_FILES[@]}"; do
+
+    filename="$(basename "${config_file}")"
+    app_id="${filename%.conf}"
+
+    # Application IDs must use the agreed naming convention.
+    [[ "${app_id}" =~ ^(GL|AU|US|UK|NZ)-[a-z0-9-]+$ ]] ||
+        die "Invalid application ID: ${app_id}"
+
+    icon_file="${SOURCE_ICON_DIR}/${app_id}.ico"
+    launcher_file="${SOURCE_LAUNCHER_DIR}/${app_id}.desktop"
+
+    [[ -s "${icon_file}" ]] ||
+        die "Missing application icon: ${icon_file}"
+
+    [[ -s "${launcher_file}" ]] ||
+        die "Missing desktop launcher: ${launcher_file}"
+
+    # Load the application configuration.
+    # These files are trusted scripts maintained in our repository.
+    unset APP_ID APP_NAME APP_URL APP_BROWSER
+    # shellcheck source=/dev/null
+    source "${config_file}"
+
+    [[ "${APP_ID:-}" == "${app_id}" ]] ||
+        die "APP_ID mismatch in ${config_file}"
+
+    [[ -n "${APP_NAME:-}" ]] ||
+        die "APP_NAME missing in ${config_file}"
+
+    [[ "${APP_URL:-}" =~ ^https?:// ]] ||
+        die "Invalid APP_URL in ${config_file}"
+
+    APP_BROWSER="${APP_BROWSER:-chrome}"
+
+    [[ "${APP_BROWSER}" == "chrome" ||
+       "${APP_BROWSER}" == "firefox" ]] ||
+        die "Unsupported browser in ${config_file}"
+
+    APP_IDS+=("${app_id}")
+
+    echo "  Found: ${APP_NAME} (${app_id})"
+done
+
+# ----------------------------------------------------------------------
+# Install dependencies
+# ----------------------------------------------------------------------
 
 echo
 echo "Installing dependencies..."
@@ -90,346 +171,381 @@ echo "Installing dependencies..."
 apt-get update
 
 apt-get install -y \
-    curl \
     firefox-esr \
     libglib2.0-bin \
     desktop-file-utils \
     x11-xserver-utils
 
-# --------------------------------------------------
-# Directories
-# --------------------------------------------------
+# Chrome is installed separately by the core Chrome build script.
+
+# ----------------------------------------------------------------------
+# Create directories
+# ----------------------------------------------------------------------
 
 echo
 echo "Creating directories..."
 
-install -d -m 755 "$BIN"
-install -d -m 755 "$SHARE/icons"
-install -d -m 755 "$CONFIG"
-install -d -m 755 /usr/share/applications
+mkdir -p \
+    "${BIN_DIR}" \
+    "${CONFIG_DIR}" \
+    "${ICON_DIR}" \
+    "${SYSTEM_BIN_DIR}" \
+    "${APPLICATION_DIR}" \
+    "${DESKTOP_DIR}"
 
-install -d -o "$TARGET_USER" -g "$TARGET_GROUP" \
-    "$TARGET_HOME/.config/dv-netflix"
-
-install -d -o "$TARGET_USER" -g "$TARGET_GROUP" \
-    "$TARGET_HOME/Desktop"
-
-# --------------------------------------------------
-# Runtime launcher
-# --------------------------------------------------
+# ----------------------------------------------------------------------
+# Install generic streaming runtime
+# ----------------------------------------------------------------------
 
 echo
-echo "Installing Netflix runtime..."
+echo "Installing generic streaming runtime..."
 
-cat > "$BIN/dv-netflix" <<'RUNTIME'
-#!/bin/bash
+cat > "${RUNTIME}" <<'RUNTIME_EOF'
+#!/usr/bin/env bash
 #
-# i-fi.tv - Netflix Kiosk Launcher
+# dv-streaming
+#
+# Generic kiosk launcher for streaming applications.
 #
 # Usage:
-#   dv-netflix
-#   dv-netflix --browser firefox
-#   dv-netflix --screen VGA-1
-#   dv-netflix --browser firefox --screen LVDS-1
-#   dv-netflix --exec kodi
+#   dv-streaming APP_ID [OPTIONS]
+#
+# Options:
+#   --screen OUTPUT
+#   --browser chrome|firefox
+#   --exec COMMAND
 #
 
-set -e
+set -Eeuo pipefail
 
-BROWSER="chrome"
+CONFIG_DIR="/opt/dv/etc/dv-media-player/streaming"
+
+usage() {
+    cat <<'EOF'
+Usage:
+  dv-streaming APP_ID [OPTIONS]
+
+Options:
+  --screen OUTPUT       XRandR output name, e.g. VGA-1
+  --browser BROWSER     chrome or firefox
+  --exec COMMAND        Execute command after browser exits
+  -h, --help            Display this help
+
+Examples:
+  dv-streaming GL-netflix
+  dv-streaming GL-netflix --screen VGA-1
+  dv-streaming GL-netflix --browser firefox --screen LVDS-1
+  dv-streaming GL-netflix --exec kodi
+EOF
+}
+
+[[ $# -ge 1 ]] || {
+    usage
+    exit 1
+}
+
+APP_ID="$1"
+shift
+
+[[ "${APP_ID}" =~ ^(GL|AU|US|UK|NZ)-[a-z0-9-]+$ ]] || {
+    echo "ERROR: Invalid application ID: ${APP_ID}" >&2
+    exit 1
+}
+
+CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
+
+[[ -f "${CONFIG_FILE}" ]] || {
+    echo "ERROR: Configuration not found: ${CONFIG_FILE}" >&2
+    exit 1
+}
+
+# Application configuration is trusted repository content.
+unset APP_ID APP_NAME APP_URL APP_BROWSER
+# shellcheck source=/dev/null
+source "${CONFIG_FILE}"
+
+: "${APP_ID:?APP_ID missing}"
+: "${APP_NAME:?APP_NAME missing}"
+: "${APP_URL:?APP_URL missing}"
+
+BROWSER="${APP_BROWSER:-chrome}"
 SCREEN=""
-EXEC_COMMAND=""
-
-# --------------------------------------------------
-# Arguments
-# --------------------------------------------------
+AFTER_COMMAND=""
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-
-        --browser)
-            [[ -n "${2:-}" ]] || {
-                echo "ERROR: --browser requires a value."
-                exit 1
-            }
-            BROWSER="$2"
-            shift 2
-            ;;
-
         --screen)
-            [[ -n "${2:-}" ]] || {
-                echo "ERROR: --screen requires an XRandR output name."
+            [[ $# -ge 2 ]] || {
+                echo "ERROR: --screen requires an output name." >&2
                 exit 1
             }
             SCREEN="$2"
             shift 2
             ;;
-
-        --exec)
-            [[ -n "${2:-}" ]] || {
-                echo "ERROR: --exec requires a command."
+        --browser)
+            [[ $# -ge 2 ]] || {
+                echo "ERROR: --browser requires a value." >&2
                 exit 1
             }
-            EXEC_COMMAND="$2"
+            BROWSER="$2"
             shift 2
             ;;
-
-        --help|-h)
-            echo "Usage:"
-            echo "  dv-netflix [--browser chrome|firefox]"
-            echo "             [--screen OUTPUT]"
-            echo "             [--exec COMMAND]"
-            echo
-            echo "Available screens:"
-            xrandr --query | grep " connected" || true
+        --exec)
+            [[ $# -ge 2 ]] || {
+                echo "ERROR: --exec requires a command." >&2
+                exit 1
+            }
+            AFTER_COMMAND="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
             exit 0
             ;;
-
         *)
-            echo "ERROR: Unknown parameter: $1"
+            echo "ERROR: Unknown option: $1" >&2
+            usage
             exit 1
             ;;
     esac
 done
 
-# --------------------------------------------------
-# Resolve selected screen geometry
-# --------------------------------------------------
-
-WINDOW_POSITION=""
-WINDOW_SIZE=""
-
-if [[ -n "$SCREEN" ]]; then
-
-    if ! command -v xrandr >/dev/null 2>&1; then
-        echo "ERROR: xrandr is not installed."
+case "${BROWSER}" in
+    chrome)
+        BROWSER_BIN="$(
+            command -v google-chrome ||
+            command -v google-chrome-stable ||
+            true
+        )"
+        ;;
+    firefox)
+        BROWSER_BIN="$(
+            command -v firefox-esr ||
+            command -v firefox ||
+            true
+        )"
+        ;;
+    *)
+        echo "ERROR: Unsupported browser: ${BROWSER}" >&2
         exit 1
-    fi
+        ;;
+esac
 
-    SCREEN_INFO=$(xrandr --query |
-        awk -v screen="$SCREEN" '
-            $1 == screen && $2 == "connected" {
-                for (i=3; i<=NF; i++) {
+[[ -n "${BROWSER_BIN}" ]] || {
+    echo "ERROR: Browser '${BROWSER}' is not installed." >&2
+    exit 1
+}
+
+[[ -n "${DISPLAY:-}" ]] || {
+    echo "ERROR: No X11 DISPLAY available." >&2
+    exit 1
+}
+
+# ----------------------------------------------------------------------
+# Resolve selected monitor geometry
+# ----------------------------------------------------------------------
+
+WINDOW_POSITION=()
+WINDOW_SIZE=()
+
+if [[ -n "${SCREEN}" ]]; then
+
+    command -v xrandr >/dev/null 2>&1 || {
+        echo "ERROR: xrandr is not installed." >&2
+        exit 1
+    }
+
+    GEOMETRY="$(
+        xrandr --query | awk -v output="${SCREEN}" '
+            $1 == output && $2 == "connected" {
+                for (i = 3; i <= NF; i++) {
                     if ($i ~ /^[0-9]+x[0-9]+\+[0-9]+\+[0-9]+$/) {
                         print $i
                         exit
                     }
                 }
             }
-        ')
+        '
+    )"
 
-    if [[ -z "$SCREEN_INFO" ]]; then
-        echo "ERROR: Screen '$SCREEN' not found or inactive."
+    [[ -n "${GEOMETRY}" ]] || {
+        echo "ERROR: No active geometry found for ${SCREEN}." >&2
         exit 1
-    fi
+    }
 
-    RESOLUTION="${SCREEN_INFO%%+*}"
-    POSITION="${SCREEN_INFO#*+}"
+    RESOLUTION="${GEOMETRY%%+*}"
+    POSITION="${GEOMETRY#*+}"
+
+    X_POS="${POSITION%%+*}"
+    Y_POS="${POSITION#*+}"
 
     WIDTH="${RESOLUTION%x*}"
     HEIGHT="${RESOLUTION#*x}"
 
-    XPOS="${POSITION%%+*}"
-    YPOS="${POSITION#*+}"
+    WINDOW_POSITION=(--window-position="${X_POS},${Y_POS}")
+    WINDOW_SIZE=(--window-size="${WIDTH},${HEIGHT}")
 
-    WINDOW_POSITION="$XPOS,$YPOS"
-    WINDOW_SIZE="$WIDTH,$HEIGHT"
-
-    echo "Selected screen: $SCREEN"
-    echo "Position: $WINDOW_POSITION"
-    echo "Size: $WINDOW_SIZE"
-
+    echo "Display: ${SCREEN} (${WIDTH}x${HEIGHT}+${X_POS}+${Y_POS})"
 fi
 
-# --------------------------------------------------
-# Netflix profile
-# --------------------------------------------------
+# ----------------------------------------------------------------------
+# Application browser profile
+# ----------------------------------------------------------------------
 
-URL="https://www.netflix.com/"
-PROFILE="$HOME/.config/dv-netflix"
+PROFILE_DIR="${HOME}/.config/dv-streaming/${APP_ID}"
 
-mkdir -p "$PROFILE"
-
-# --------------------------------------------------
-# Launch browser
-# --------------------------------------------------
+mkdir -p "${PROFILE_DIR}"
 
 echo
-echo "Starting Netflix..."
-echo "Browser: $BROWSER"
+echo "Application: ${APP_NAME}"
+echo "ID:          ${APP_ID}"
+echo "URL:         ${APP_URL}"
+echo "Browser:     ${BROWSER}"
+echo
 
-case "$BROWSER" in
+# ----------------------------------------------------------------------
+# Launch browser
+# ----------------------------------------------------------------------
+
+case "${BROWSER}" in
 
     chrome)
 
-        BROWSER_BIN=$(command -v google-chrome || \
-                      command -v google-chrome-stable || true)
+        "${BROWSER_BIN}" \
+            --kiosk \
+            --app="${APP_URL}" \
+            --user-data-dir="${PROFILE_DIR}" \
+            --password-store=basic \
+            --no-first-run \
+            --disable-session-crashed-bubble \
+            "${WINDOW_POSITION[@]}" \
+            "${WINDOW_SIZE[@]}" &
 
-        if [[ -z "$BROWSER_BIN" ]]; then
-            echo "ERROR: Google Chrome is not installed."
-            exit 1
-        fi
-
-        CHROME_ARGS=(
-            --kiosk
-            --no-first-run
-            --disable-session-crashed-bubble
-            --password-store=basic
-            --user-data-dir="$PROFILE/chrome"
-        )
-
-        if [[ -n "$WINDOW_POSITION" ]]; then
-            CHROME_ARGS+=("--window-position=$WINDOW_POSITION")
-            CHROME_ARGS+=("--window-size=$WINDOW_SIZE")
-        fi
-
-        "$BROWSER_BIN" "${CHROME_ARGS[@]}" "$URL"
-
+        BROWSER_PID=$!
         ;;
 
     firefox)
 
-        BROWSER_BIN=$(command -v firefox-esr || true)
+        "${BROWSER_BIN}" \
+            --kiosk \
+            --profile "${PROFILE_DIR}" \
+            "${APP_URL}" &
 
-        if [[ -z "$BROWSER_BIN" ]]; then
-            echo "ERROR: Firefox ESR is not installed."
-            exit 1
-        fi
-
-        FIREFOX_ARGS=(
-            --no-remote
-            --profile "$PROFILE/firefox"
-            --kiosk
-        )
-
-        if [[ -n "$WINDOW_POSITION" ]]; then
-            FIREFOX_ARGS+=("--width=$WIDTH")
-            FIREFOX_ARGS+=("--height=$HEIGHT")
-        fi
-
-        "$BROWSER_BIN" "${FIREFOX_ARGS[@]}" "$URL"
-
-        ;;
-
-    *)
-
-        echo "ERROR: Unsupported browser: $BROWSER"
-        echo "Supported: chrome, firefox"
-        exit 1
-
+        BROWSER_PID=$!
         ;;
 
 esac
 
-# --------------------------------------------------
-# Browser closed
-# --------------------------------------------------
+wait "${BROWSER_PID}" || true
 
-echo
-echo "Netflix browser closed."
+# ----------------------------------------------------------------------
+# Optional post-browser command
+# ----------------------------------------------------------------------
 
-# --------------------------------------------------
-# Optional return command
-# --------------------------------------------------
-
-if [[ -n "$EXEC_COMMAND" ]]; then
-    echo "Executing: $EXEC_COMMAND"
-    bash -lc "$EXEC_COMMAND"
+if [[ -n "${AFTER_COMMAND}" ]]; then
+    echo "Executing post-browser command..."
+    bash -lc "${AFTER_COMMAND}"
 fi
+RUNTIME_EOF
 
-echo "Netflix launcher finished."
-RUNTIME
+chmod 755 "${RUNTIME}"
 
-chmod 755 "$BIN/dv-netflix"
+ln -sfn "${RUNTIME}" "${RUNTIME_LINK}"
 
-# --------------------------------------------------
-# System-wide command
-# --------------------------------------------------
-
-ln -sfn "$BIN/dv-netflix" /usr/local/bin/dv-netflix
-
-# --------------------------------------------------
-# Install icon
-# --------------------------------------------------
+# ----------------------------------------------------------------------
+# Deploy application configurations
+# ----------------------------------------------------------------------
 
 echo
-echo "Installing Netflix icon..."
+echo "Installing application configurations..."
 
-install -m 644 "$ICON_SOURCE" "$ICON_DEST"
+for config_file in "${CONFIG_FILES[@]}"; do
+    install -m 644 "${config_file}" "${CONFIG_DIR}/"
+    echo "  $(basename "${config_file}")"
+done
 
-# --------------------------------------------------
-# Install desktop application
-# --------------------------------------------------
-
-echo
-echo "Installing desktop application..."
-
-install -m 644 "$DESKTOP_SOURCE" "$DESKTOP_DEST"
-
-desktop-file-validate "$DESKTOP_DEST"
-
-# --------------------------------------------------
-# Desktop shortcut
-# --------------------------------------------------
+# ----------------------------------------------------------------------
+# Deploy icons
+# ----------------------------------------------------------------------
 
 echo
-echo "Installing desktop shortcut..."
+echo "Installing application icons..."
 
-DESKTOP_SHORTCUT="$TARGET_HOME/Desktop/GL-netflix.desktop"
+for app_id in "${APP_IDS[@]}"; do
 
-install -m 755 "$DESKTOP_SOURCE" "$DESKTOP_SHORTCUT"
+    icon_file="${SOURCE_ICON_DIR}/${app_id}.ico"
 
-chown "$TARGET_USER:$TARGET_GROUP" "$DESKTOP_SHORTCUT"
+    install -m 644 \
+        "${icon_file}" \
+        "${ICON_DIR}/${app_id}.ico"
 
-# --------------------------------------------------
-# XFCE trust metadata
-# --------------------------------------------------
+    echo "  ${app_id}.ico"
+done
+
+# ----------------------------------------------------------------------
+# Deploy desktop launchers
+# ----------------------------------------------------------------------
 
 echo
-echo "Configuring XFCE desktop trust..."
+echo "Installing desktop applications..."
 
-DBUS_ADDRESS="unix:path=/run/user/$TARGET_UID/bus"
+for app_id in "${APP_IDS[@]}"; do
 
-runuser -u "$TARGET_USER" -- env \
-    HOME="$TARGET_HOME" \
-    XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
-    DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
-    gio set "$DESKTOP_SHORTCUT" metadata::trusted true
+    launcher_file="${SOURCE_LAUNCHER_DIR}/${app_id}.desktop"
 
-CHECKSUM=$(sha256sum "$DESKTOP_SHORTCUT" | awk '{print $1}')
+    desktop_validate_output="$(
+        desktop-file-validate "${launcher_file}" 2>&1
+    )" || die "Invalid desktop launcher ${app_id}: ${desktop_validate_output}"
 
-runuser -u "$TARGET_USER" -- env \
-    HOME="$TARGET_HOME" \
-    XDG_RUNTIME_DIR="/run/user/$TARGET_UID" \
-    DBUS_SESSION_BUS_ADDRESS="$DBUS_ADDRESS" \
-    gio set -t string "$DESKTOP_SHORTCUT" \
-    metadata::xfce-exe-checksum "$CHECKSUM"
+    install -m 644 \
+        "${launcher_file}" \
+        "${APPLICATION_DIR}/${app_id}.desktop"
 
-# --------------------------------------------------
-# Desktop database
-# --------------------------------------------------
+    install -m 755 \
+        "${launcher_file}" \
+        "${DESKTOP_DIR}/${app_id}.desktop"
 
-update-desktop-database /usr/share/applications
+    chown "${USER_NAME}:${USER_NAME}" \
+        "${DESKTOP_DIR}/${app_id}.desktop"
 
-# --------------------------------------------------
+    echo "  ${app_id}"
+done
+
+# ----------------------------------------------------------------------
+# Refresh desktop database
+# ----------------------------------------------------------------------
+
+echo
+echo "Refreshing desktop database..."
+
+update-desktop-database "${APPLICATION_DIR}" || true
+
+# ----------------------------------------------------------------------
 # Complete
-# --------------------------------------------------
+# ----------------------------------------------------------------------
 
 echo
 echo "======================================"
 echo " Streaming installation complete"
 echo "======================================"
 echo
-echo "Runtime:       $BIN/dv-netflix"
-echo "Command:       /usr/local/bin/dv-netflix"
-echo "Configuration: $CONFIG"
-echo "Icon:          $ICON_DEST"
-echo "Application:   $DESKTOP_DEST"
-echo "Shortcut:      $DESKTOP_SHORTCUT"
+echo "Runtime:       ${RUNTIME}"
+echo "Command:       ${RUNTIME_LINK}"
+echo "Configuration: ${CONFIG_DIR}"
+echo "Icons:         ${ICON_DIR}"
+echo "Applications:  ${APPLICATION_DIR}"
+echo "Shortcuts:     ${DESKTOP_DIR}"
+echo
+echo "Installed applications:"
+
+for app_id in "${APP_IDS[@]}"; do
+    echo "  ${app_id}"
+done
+
 echo
 echo "Examples:"
-echo "  dv-netflix"
-echo "  dv-netflix --screen VGA-1"
-echo "  dv-netflix --browser firefox --screen LVDS-1"
-echo "  dv-netflix --exec kodi"
+echo "  dv-streaming GL-netflix"
+echo "  dv-streaming GL-netflix --screen VGA-1"
+echo "  dv-streaming GL-netflix --browser firefox --screen LVDS-1"
+echo "  dv-streaming GL-netflix --exec kodi"
 echo
