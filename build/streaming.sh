@@ -7,33 +7,6 @@
 #
 # Installs a generic streaming runtime and deploys configured applications.
 #
-# Repository structure:
-#
-#   streaming/
-#     configs/
-#       GL-netflix.conf
-#       GL-prime-video.conf
-#     icons/
-#       GL-netflix.ico
-#       GL-prime-video.ico
-#     launchers/
-#       GL-netflix.desktop
-#       GL-prime-video.desktop
-#
-# Installed structure:
-#
-#   /opt/dv/bin/
-#       dv-streaming
-#       dv-netflix
-#       dv-prime-video
-#
-#   /opt/dv/etc/dv-media-player/streaming/
-#   /opt/dv/share/icons/
-#
-#   /usr/local/bin/
-#       dv-netflix -> /opt/dv/bin/dv-netflix
-#       dv-prime-video -> /opt/dv/bin/dv-prime-video
-#
 # ----------------------------------------------------------------------
 
 set -Eeuo pipefail
@@ -59,7 +32,6 @@ SYSTEM_BIN_DIR="/usr/local/bin"
 APPLICATION_DIR="/usr/share/applications"
 
 USER_NAME="leonardo"
-
 RUNTIME="${BIN_DIR}/dv-streaming"
 
 # ----------------------------------------------------------------------
@@ -103,9 +75,68 @@ id "${USER_NAME}" >/dev/null 2>&1 ||
     die "User '${USER_NAME}' does not exist."
 
 USER_HOME="$(getent passwd "${USER_NAME}" | cut -d: -f6)"
-DESKTOP_DIR="${USER_HOME}/Desktop"
 
 [[ -n "${USER_HOME}" ]] || die "Cannot determine home directory."
+
+USER_UID="$(id -u "${USER_NAME}")"
+USER_GID="$(id -g "${USER_NAME}")"
+
+DESKTOP_DIR="${USER_HOME}/Desktop"
+
+# ----------------------------------------------------------------------
+# XFCE launcher trust
+# ----------------------------------------------------------------------
+
+trust_desktop_launcher() {
+    local launcher="$1"
+    local checksum
+    local runtime_dir
+    local session_bus
+
+    echo "  Trusting: $(basename "${launcher}")"
+
+    chmod 755 "${launcher}"
+    chown "${USER_NAME}:${USER_NAME}" "${launcher}"
+
+    checksum="$(sha256sum "${launcher}" | awk '{print $1}')"
+
+    runtime_dir="/run/user/${USER_UID}"
+    session_bus="${runtime_dir}/bus"
+
+    if [[ ! -S "${session_bus}" ]]; then
+        echo "WARNING: User session bus not available."
+        echo "         Cannot set XFCE trust metadata now."
+        echo "         Run the following when Leonardo is logged in:"
+        echo
+        echo "         gio set -t string \"${launcher}\" metadata::trusted true"
+        echo "         gio set -t string \"${launcher}\" metadata::xfce-exe-checksum \"${checksum}\""
+        echo
+        return 0
+    fi
+
+    if ! command -v gio >/dev/null 2>&1; then
+        echo "WARNING: gio is unavailable; cannot set XFCE trust metadata."
+        return 0
+    fi
+
+    runuser -u "${USER_NAME}" -- env \
+        HOME="${USER_HOME}" \
+        USER="${USER_NAME}" \
+        LOGNAME="${USER_NAME}" \
+        XDG_RUNTIME_DIR="${runtime_dir}" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=${session_bus}" \
+        gio set -t string "${launcher}" metadata::trusted true
+
+    runuser -u "${USER_NAME}" -- env \
+        HOME="${USER_HOME}" \
+        USER="${USER_NAME}" \
+        LOGNAME="${USER_NAME}" \
+        XDG_RUNTIME_DIR="${runtime_dir}" \
+        DBUS_SESSION_BUS_ADDRESS="unix:path=${session_bus}" \
+        gio set -t string "${launcher}" metadata::xfce-exe-checksum "${checksum}"
+
+    echo "    XFCE trust metadata set."
+}
 
 # ----------------------------------------------------------------------
 # Discover and validate application configurations
@@ -141,7 +172,6 @@ for config_file in "${CONFIG_FILES[@]}"; do
     [[ -s "${launcher_file}" ]] ||
         die "Missing desktop launcher: ${launcher_file}"
 
-    # Application configurations are trusted repository files.
     unset APP_ID APP_NAME APP_URL APP_BROWSER
     # shellcheck source=/dev/null
     source "${config_file}"
@@ -161,7 +191,6 @@ for config_file in "${CONFIG_FILES[@]}"; do
        "${APP_BROWSER}" == "firefox" ]] ||
         die "Unsupported browser in ${config_file}"
 
-    # Generate the user-facing command.
     command_name="dv-${app_id#*-}"
 
     [[ -z "${APP_COMMANDS[${command_name}]+x}" ]] ||
@@ -218,10 +247,6 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 # dv-streaming
 #
 # Internal generic kiosk launcher for streaming applications.
-#
-# Invoked through application-specific wrappers:
-#   dv-netflix
-#   dv-prime-video
 #
 # ----------------------------------------------------------------------
 
@@ -540,7 +565,11 @@ EOF
 
     rm -f "${TEMP_LAUNCHER}"
 
+    # Set ownership before calculating the checksum.
     chown "${USER_NAME}:${USER_NAME}" "${user_launcher}"
+
+    # Mark the user's desktop shortcut as trusted in XFCE.
+    trust_desktop_launcher "${user_launcher}"
 
     echo "  Command:  ${command_name}"
     echo "  Launcher: ${app_id}"
