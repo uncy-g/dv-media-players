@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Paramount+
+Comment=Watch Paramount+
+Exec=dv-streaming GL-paramount-plus
+Icon=/opt/dv/share/icons/GL-paramount-plus.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
