@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Prime Video
+Comment=Watch Prime Video
+Exec=dv-streaming GL-prime-video
+Icon=/opt/dv/share/icons/GL-prime-video.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
