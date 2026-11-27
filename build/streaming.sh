@@ -520,7 +520,7 @@ EOF
         "${SYSTEM_BIN_DIR}/${command_name}"
 
     # Prepare the desktop launcher with the correct command.
-    TEMP_LAUNCHER="$(mktemp)"
+    TEMP_LAUNCHER="$(mktemp --suffix=.desktop)"
 
     sed "s|^Exec=.*|Exec=${command_name}|" \
         "${launcher_source}" > "${TEMP_LAUNCHER}"
