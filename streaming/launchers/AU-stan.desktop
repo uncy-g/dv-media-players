@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Stan
+Comment=Watch Stan
+Exec=dv-streaming AU-stan
+Icon=/opt/dv/share/icons/AU-stan.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
