@@ -7,36 +7,6 @@
 #
 # Installs a generic streaming runtime and deploys configured applications.
 #
-# Repository structure:
-#
-#   streaming/
-#     streaming-sample.conf
-#     configs/
-#     icons/
-#     launchers/
-#
-# Installed structure:
-#
-#   /opt/dv/bin/
-#       dv-streaming
-#       dv-netflix
-#       dv-prime-video
-#       dv-paramount-plus
-#
-#   /opt/dv/etc/dv-media-player/streaming/
-#       streaming.conf
-#       streaming-sample.conf
-#       GL-netflix.conf
-#       AU-stan.conf
-#       AU-binge.conf
-#
-#   /opt/dv/share/icons/
-#
-#   /usr/local/bin/
-#       dv-netflix
-#       dv-prime-video
-#       dv-paramount-plus
-#
 # ----------------------------------------------------------------------
 
 set -Eeuo pipefail
@@ -52,6 +22,7 @@ SOURCE_DIR="${REPO_ROOT}/streaming"
 SOURCE_CONFIG_DIR="${SOURCE_DIR}/configs"
 SOURCE_ICON_DIR="${SOURCE_DIR}/icons"
 SOURCE_LAUNCHER_DIR="${SOURCE_DIR}/launchers"
+SOURCE_SAMPLE_CONFIG="${SOURCE_DIR}/streaming-sample.conf"
 
 DV_ROOT="/opt/dv"
 BIN_DIR="${DV_ROOT}/bin"
@@ -203,7 +174,6 @@ for config_file in "${CONFIG_FILES[@]}"; do
         die "Missing desktop launcher: ${launcher_file}"
 
     unset APP_ID APP_NAME APP_URL APP_BROWSER
-
     # shellcheck source=/dev/null
     source "${config_file}"
 
@@ -266,6 +236,27 @@ mkdir -p \
     "${DESKTOP_DIR}"
 
 # ----------------------------------------------------------------------
+# Deploy player configuration sample
+# ----------------------------------------------------------------------
+
+echo
+echo "Installing player configuration sample..."
+
+if [[ -f "${SOURCE_SAMPLE_CONFIG}" ]]; then
+    install -m 644 \
+        "${SOURCE_SAMPLE_CONFIG}" \
+        "${CONFIG_DIR}/streaming-sample.conf"
+
+    echo "  Installed: ${CONFIG_DIR}/streaming-sample.conf"
+else
+    echo "WARNING: No streaming-sample.conf found in repository."
+fi
+
+# IMPORTANT:
+# The administrator's streaming.conf is deliberately not installed,
+# created, modified or overwritten by this script.
+
+# ----------------------------------------------------------------------
 # Install generic streaming runtime
 # ----------------------------------------------------------------------
 
@@ -279,12 +270,6 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 #
 # Internal generic kiosk launcher for streaming applications.
 #
-# Player configuration:
-#   /opt/dv/etc/dv-media-player/streaming/streaming.conf
-#
-# Application configurations:
-#   /opt/dv/etc/dv-media-player/streaming/APP_ID.conf
-#
 # Chrome uses the user's normal default profile.
 # Firefox retains an application-specific profile.
 #
@@ -293,6 +278,7 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 set -Eeuo pipefail
 
 CONFIG_DIR="/opt/dv/etc/dv-media-player/streaming"
+
 PLAYER_CONFIG="${CONFIG_DIR}/streaming.conf"
 
 usage() {
@@ -323,8 +309,15 @@ shift
     exit 1
 }
 
+CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
+
+[[ -f "${CONFIG_FILE}" ]] || {
+    echo "ERROR: Configuration not found: ${CONFIG_FILE}" >&2
+    exit 1
+}
+
 # ----------------------------------------------------------------------
-# Load optional player configuration
+# Load optional player-wide configuration
 # ----------------------------------------------------------------------
 
 DEFAULT_SCREEN=""
@@ -332,7 +325,6 @@ DEFAULT_BROWSER=""
 
 if [[ -f "${PLAYER_CONFIG}" ]]; then
     echo "Loading player configuration: ${PLAYER_CONFIG}"
-
     # shellcheck source=/dev/null
     source "${PLAYER_CONFIG}"
 fi
@@ -341,15 +333,7 @@ fi
 # Load application configuration
 # ----------------------------------------------------------------------
 
-CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
-
-[[ -f "${CONFIG_FILE}" ]] || {
-    echo "ERROR: Configuration not found: ${CONFIG_FILE}" >&2
-    exit 1
-}
-
 unset APP_ID APP_NAME APP_URL APP_BROWSER
-
 # shellcheck source=/dev/null
 source "${CONFIG_FILE}"
 
@@ -358,27 +342,17 @@ source "${CONFIG_FILE}"
 : "${APP_URL:?APP_URL missing}"
 
 # ----------------------------------------------------------------------
-# Resolve defaults
-# ----------------------------------------------------------------------
-
-# Screen precedence:
-#   1. Command-line --screen
-#   2. Player DEFAULT_SCREEN
-#   3. No screen selection (existing behaviour)
+# Apply defaults
 #
-# Browser precedence:
-#   1. Command-line --browser
-#   2. Player DEFAULT_BROWSER
-#   3. Application APP_BROWSER
-#   4. chrome
+# Precedence:
+#   1. Command-line option
+#   2. Player configuration
+#   3. Application configuration / built-in default
+# ----------------------------------------------------------------------
 
 SCREEN="${DEFAULT_SCREEN:-}"
 BROWSER="${DEFAULT_BROWSER:-${APP_BROWSER:-chrome}}"
 AFTER_COMMAND=""
-
-# ----------------------------------------------------------------------
-# Process command-line arguments
-# ----------------------------------------------------------------------
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -521,10 +495,6 @@ echo "Application: ${APP_NAME}"
 echo "ID:          ${APP_ID}"
 echo "URL:         ${APP_URL}"
 echo "Browser:     ${BROWSER}"
-
-if [[ -n "${SCREEN}" ]]; then
-    echo "Screen:      ${SCREEN}"
-fi
 
 if [[ "${BROWSER}" == "chrome" ]]; then
     echo "Profile:     Default Chrome profile"
@@ -693,10 +663,8 @@ echo "======================================"
 echo " Streaming installation complete"
 echo "======================================"
 echo
-
 echo "Internal runtime:"
 echo "  ${RUNTIME}"
-
 echo
 echo "Application commands:"
 
@@ -707,32 +675,18 @@ done
 echo
 echo "Chrome profile:"
 echo "  Default user profile (shared)"
-
 echo
-echo "Configuration directory:"
-echo "  ${CONFIG_DIR}"
-
-echo "Player configuration:"
-echo "  ${CONFIG_DIR}/streaming.conf"
-
-if [[ -f "${CONFIG_DIR}/streaming.conf" ]]; then
-    echo "  Present (left unchanged)"
-else
-    echo "  Not present (optional)"
-fi
-
-echo
+echo "Configuration: ${CONFIG_DIR}"
+echo "  Live config:   ${CONFIG_DIR}/streaming.conf"
+echo "  Sample config: ${CONFIG_DIR}/streaming-sample.conf"
 echo "Icons:         ${ICON_DIR}"
 echo "Applications:  ${APPLICATION_DIR}"
 echo "Shortcuts:     ${DESKTOP_DIR}"
-
 echo
 echo "Examples:"
-echo "  dv-netflix"
-echo "  dv-stan"
-echo "  dv-binge"
 echo "  dv-netflix --screen VGA-1"
+echo "  dv-prime-video --screen VGA-1"
+echo "  dv-paramount-plus --screen VGA-1"
 echo "  dv-netflix --browser firefox --screen LVDS-1"
 echo "  dv-netflix --exec kodi"
-
 echo
