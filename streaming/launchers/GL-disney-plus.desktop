@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Disney+
+Comment=Watch Disney+
+Exec=dv-streaming GL-disney-plus
+Icon=/opt/dv/share/icons/GL-disney-plus.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
