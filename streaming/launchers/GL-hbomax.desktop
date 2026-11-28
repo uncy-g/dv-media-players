@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HBO Max
+Comment=Watch HBO Max
+Exec=dv-streaming GL-hbomax
+Icon=/opt/dv/share/icons/GL-hbomax.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
