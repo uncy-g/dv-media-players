@@ -7,6 +7,29 @@
 #
 # Installs a generic streaming runtime and deploys configured applications.
 #
+# Repository structure:
+#
+#   streaming/
+#     configs/
+#     icons/
+#     launchers/
+#
+# Installed structure:
+#
+#   /opt/dv/bin/
+#       dv-streaming
+#       dv-netflix
+#       dv-prime-video
+#       dv-paramount-plus
+#
+#   /opt/dv/etc/dv-media-player/streaming/
+#   /opt/dv/share/icons/
+#
+#   /usr/local/bin/
+#       dv-netflix
+#       dv-prime-video
+#       dv-paramount-plus
+#
 # ----------------------------------------------------------------------
 
 set -Eeuo pipefail
@@ -248,6 +271,9 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 #
 # Internal generic kiosk launcher for streaming applications.
 #
+# Chrome uses the user's normal default profile.
+# Firefox retains an application-specific profile.
+#
 # ----------------------------------------------------------------------
 
 set -Eeuo pipefail
@@ -425,15 +451,24 @@ fi
 # Browser profile
 # ----------------------------------------------------------------------
 
-PROFILE_DIR="${HOME}/.config/dv-streaming/${APP_ID}"
-
-mkdir -p "${PROFILE_DIR}"
+if [[ "${BROWSER}" == "firefox" ]]; then
+    # Keep Firefox profiles separate by application.
+    PROFILE_DIR="${HOME}/.config/dv-streaming/${APP_ID}"
+    mkdir -p "${PROFILE_DIR}"
+fi
 
 echo
 echo "Application: ${APP_NAME}"
 echo "ID:          ${APP_ID}"
 echo "URL:         ${APP_URL}"
 echo "Browser:     ${BROWSER}"
+
+if [[ "${BROWSER}" == "chrome" ]]; then
+    echo "Profile:     Default Chrome profile"
+else
+    echo "Profile:     ${PROFILE_DIR}"
+fi
+
 echo
 
 # ----------------------------------------------------------------------
@@ -443,10 +478,13 @@ echo
 case "${BROWSER}" in
     chrome)
 
+        # No --user-data-dir argument:
+        # Chrome uses its normal default profile, sharing cookies,
+        # passwords, account sessions and Chrome Sync.
+
         "${BROWSER_BIN}" \
             --kiosk \
             --app="${APP_URL}" \
-            --user-data-dir="${PROFILE_DIR}" \
             --password-store=basic \
             --no-first-run \
             --disable-session-crashed-bubble \
@@ -565,10 +603,9 @@ EOF
 
     rm -f "${TEMP_LAUNCHER}"
 
-    # Set ownership before calculating the checksum.
+    # Set ownership before applying XFCE trust metadata.
     chown "${USER_NAME}:${USER_NAME}" "${user_launcher}"
 
-    # Mark the user's desktop shortcut as trusted in XFCE.
     trust_desktop_launcher "${user_launcher}"
 
     echo "  Command:  ${command_name}"
@@ -603,6 +640,9 @@ for command_name in "${!APP_COMMANDS[@]}"; do
 done
 
 echo
+echo "Chrome profile:"
+echo "  Default user profile (shared)"
+echo
 echo "Configuration: ${CONFIG_DIR}"
 echo "Icons:         ${ICON_DIR}"
 echo "Applications:  ${APPLICATION_DIR}"
@@ -611,6 +651,7 @@ echo
 echo "Examples:"
 echo "  dv-netflix --screen VGA-1"
 echo "  dv-prime-video --screen VGA-1"
+echo "  dv-paramount-plus --screen VGA-1"
 echo "  dv-netflix --browser firefox --screen LVDS-1"
 echo "  dv-netflix --exec kodi"
 echo
