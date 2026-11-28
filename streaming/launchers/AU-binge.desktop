@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=BINGE
+Comment=Watch BINGE
+Exec=dv-streaming AU-binge
+Icon=/opt/dv/share/icons/AU-binge.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
