@@ -10,6 +10,7 @@
 # Repository structure:
 #
 #   streaming/
+#     streaming-sample.conf
 #     configs/
 #     icons/
 #     launchers/
@@ -23,6 +24,12 @@
 #       dv-paramount-plus
 #
 #   /opt/dv/etc/dv-media-player/streaming/
+#       streaming.conf
+#       streaming-sample.conf
+#       GL-netflix.conf
+#       AU-stan.conf
+#       AU-binge.conf
+#
 #   /opt/dv/share/icons/
 #
 #   /usr/local/bin/
@@ -196,6 +203,7 @@ for config_file in "${CONFIG_FILES[@]}"; do
         die "Missing desktop launcher: ${launcher_file}"
 
     unset APP_ID APP_NAME APP_URL APP_BROWSER
+
     # shellcheck source=/dev/null
     source "${config_file}"
 
@@ -271,6 +279,12 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 #
 # Internal generic kiosk launcher for streaming applications.
 #
+# Player configuration:
+#   /opt/dv/etc/dv-media-player/streaming/streaming.conf
+#
+# Application configurations:
+#   /opt/dv/etc/dv-media-player/streaming/APP_ID.conf
+#
 # Chrome uses the user's normal default profile.
 # Firefox retains an application-specific profile.
 #
@@ -279,6 +293,7 @@ cat > "${RUNTIME}" <<'RUNTIME_EOF'
 set -Eeuo pipefail
 
 CONFIG_DIR="/opt/dv/etc/dv-media-player/streaming"
+PLAYER_CONFIG="${CONFIG_DIR}/streaming.conf"
 
 usage() {
     cat <<'EOF'
@@ -308,6 +323,24 @@ shift
     exit 1
 }
 
+# ----------------------------------------------------------------------
+# Load optional player configuration
+# ----------------------------------------------------------------------
+
+DEFAULT_SCREEN=""
+DEFAULT_BROWSER=""
+
+if [[ -f "${PLAYER_CONFIG}" ]]; then
+    echo "Loading player configuration: ${PLAYER_CONFIG}"
+
+    # shellcheck source=/dev/null
+    source "${PLAYER_CONFIG}"
+fi
+
+# ----------------------------------------------------------------------
+# Load application configuration
+# ----------------------------------------------------------------------
+
 CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
 
 [[ -f "${CONFIG_FILE}" ]] || {
@@ -316,6 +349,7 @@ CONFIG_FILE="${CONFIG_DIR}/${APP_ID}.conf"
 }
 
 unset APP_ID APP_NAME APP_URL APP_BROWSER
+
 # shellcheck source=/dev/null
 source "${CONFIG_FILE}"
 
@@ -323,9 +357,28 @@ source "${CONFIG_FILE}"
 : "${APP_NAME:?APP_NAME missing}"
 : "${APP_URL:?APP_URL missing}"
 
-BROWSER="${APP_BROWSER:-chrome}"
-SCREEN=""
+# ----------------------------------------------------------------------
+# Resolve defaults
+# ----------------------------------------------------------------------
+
+# Screen precedence:
+#   1. Command-line --screen
+#   2. Player DEFAULT_SCREEN
+#   3. No screen selection (existing behaviour)
+#
+# Browser precedence:
+#   1. Command-line --browser
+#   2. Player DEFAULT_BROWSER
+#   3. Application APP_BROWSER
+#   4. chrome
+
+SCREEN="${DEFAULT_SCREEN:-}"
+BROWSER="${DEFAULT_BROWSER:-${APP_BROWSER:-chrome}}"
 AFTER_COMMAND=""
+
+# ----------------------------------------------------------------------
+# Process command-line arguments
+# ----------------------------------------------------------------------
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -337,6 +390,7 @@ while [[ $# -gt 0 ]]; do
             SCREEN="$2"
             shift 2
             ;;
+
         --browser)
             [[ $# -ge 2 ]] || {
                 echo "ERROR: --browser requires a value." >&2
@@ -345,6 +399,7 @@ while [[ $# -gt 0 ]]; do
             BROWSER="$2"
             shift 2
             ;;
+
         --exec)
             [[ $# -ge 2 ]] || {
                 echo "ERROR: --exec requires a command." >&2
@@ -353,10 +408,12 @@ while [[ $# -gt 0 ]]; do
             AFTER_COMMAND="$2"
             shift 2
             ;;
+
         -h|--help)
             usage
             exit 0
             ;;
+
         *)
             echo "ERROR: Unknown option: $1" >&2
             usage
@@ -377,6 +434,7 @@ case "${BROWSER}" in
             true
         )"
         ;;
+
     firefox)
         BROWSER_BIN="$(
             command -v firefox-esr ||
@@ -384,6 +442,7 @@ case "${BROWSER}" in
             true
         )"
         ;;
+
     *)
         echo "ERROR: Unsupported browser: ${BROWSER}" >&2
         exit 1
@@ -462,6 +521,10 @@ echo "Application: ${APP_NAME}"
 echo "ID:          ${APP_ID}"
 echo "URL:         ${APP_URL}"
 echo "Browser:     ${BROWSER}"
+
+if [[ -n "${SCREEN}" ]]; then
+    echo "Screen:      ${SCREEN}"
+fi
 
 if [[ "${BROWSER}" == "chrome" ]]; then
     echo "Profile:     Default Chrome profile"
@@ -630,8 +693,10 @@ echo "======================================"
 echo " Streaming installation complete"
 echo "======================================"
 echo
+
 echo "Internal runtime:"
 echo "  ${RUNTIME}"
+
 echo
 echo "Application commands:"
 
@@ -642,16 +707,32 @@ done
 echo
 echo "Chrome profile:"
 echo "  Default user profile (shared)"
+
 echo
-echo "Configuration: ${CONFIG_DIR}"
+echo "Configuration directory:"
+echo "  ${CONFIG_DIR}"
+
+echo "Player configuration:"
+echo "  ${CONFIG_DIR}/streaming.conf"
+
+if [[ -f "${CONFIG_DIR}/streaming.conf" ]]; then
+    echo "  Present (left unchanged)"
+else
+    echo "  Not present (optional)"
+fi
+
+echo
 echo "Icons:         ${ICON_DIR}"
 echo "Applications:  ${APPLICATION_DIR}"
 echo "Shortcuts:     ${DESKTOP_DIR}"
+
 echo
 echo "Examples:"
+echo "  dv-netflix"
+echo "  dv-stan"
+echo "  dv-binge"
 echo "  dv-netflix --screen VGA-1"
-echo "  dv-prime-video --screen VGA-1"
-echo "  dv-paramount-plus --screen VGA-1"
 echo "  dv-netflix --browser firefox --screen LVDS-1"
 echo "  dv-netflix --exec kodi"
+
 echo
