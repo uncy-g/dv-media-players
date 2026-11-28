@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Apple TV
+Comment=Watch Apple TV
+Exec=dv-streaming GL-apple-tv
+Icon=/opt/dv/share/icons/GL-apple-tv.ico
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=true
